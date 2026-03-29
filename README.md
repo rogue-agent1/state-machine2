@@ -1,17 +1,10 @@
-# state_machine2
+# state-machine2
 
-Finite state machine with guards and actions
-
-Single-file, zero-dependency Python CLI tool.
+Single-file Python CLI. Zero dependencies.
 
 ## Usage
 
 ```bash
-python state_machine2.py --help
-```
-
-## Test
-
-```bash
-python -c "import state_machine2; state_machine2.test()"
+python3 state_machine2.py
+python3 state_machine2.py test
 ```

@@ -1,87 +1,76 @@
 #!/usr/bin/env python3
-"""Finite state machine with guards and actions."""
+"""Hierarchical state machine with history and guards."""
+import sys
 
-class Transition:
-    def __init__(self, event, target, guard=None, action=None):
-        self.event = event; self.target = target
-        self.guard = guard; self.action = action
+class State:
+    def __init__(self, name, parent=None):
+        self.name = name
+        self.parent = parent
+        self.children = {}
+        self.on_enter = self.on_exit = None
+        if parent: parent.children[name] = self
+    def path(self):
+        p = []
+        s = self
+        while s:
+            p.append(s.name)
+            s = s.parent
+        return list(reversed(p))
 
-class StateMachine:
-    def __init__(self, initial):
-        self.state = initial
-        self._transitions = {}
-        self._on_enter = {}; self._on_exit = {}
-        self.history = [initial]
-
-    def add_transition(self, source, event, target, guard=None, action=None):
-        self._transitions.setdefault(source, []).append(
-            Transition(event, target, guard, action))
-        return self
-
-    def on_enter(self, state, callback):
-        self._on_enter[state] = callback; return self
-
-    def on_exit(self, state, callback):
-        self._on_exit[state] = callback; return self
-
-    def send(self, event, **context):
-        transitions = self._transitions.get(self.state, [])
-        for t in transitions:
-            if t.event == event:
-                if t.guard and not t.guard(context):
-                    continue
-                old = self.state
-                if old in self._on_exit:
-                    self._on_exit[old](context)
-                if t.action:
-                    t.action(context)
-                self.state = t.target
-                self.history.append(self.state)
-                if self.state in self._on_enter:
-                    self._on_enter[self.state](context)
-                return True
+class HSM:
+    def __init__(self):
+        self.states = {}
+        self.transitions = {}
+        self.current = None
+        self.history = []
+    def add_state(self, name, parent=None):
+        p = self.states.get(parent)
+        s = State(name, p)
+        self.states[name] = s
+        return s
+    def add_transition(self, src, event, dst, guard=None):
+        self.transitions[(src, event)] = (dst, guard)
+    def set_state(self, name):
+        if self.current and self.current.on_exit:
+            self.current.on_exit()
+        self.current = self.states[name]
+        self.history.append(name)
+        if self.current.on_enter:
+            self.current.on_enter()
+    def send(self, event):
+        s = self.current
+        while s:
+            key = (s.name, event)
+            if key in self.transitions:
+                dst, guard = self.transitions[key]
+                if guard is None or guard():
+                    self.set_state(dst)
+                    return True
+            s = s.parent
         return False
 
-    def can(self, event):
-        return any(t.event == event for t in self._transitions.get(self.state, []))
-
-    def available_events(self):
-        return list(set(t.event for t in self._transitions.get(self.state, [])))
+def test():
+    hsm = HSM()
+    hsm.add_state("root")
+    hsm.add_state("on", "root")
+    hsm.add_state("off", "root")
+    hsm.add_state("active", "on")
+    hsm.add_state("idle", "on")
+    hsm.add_transition("off", "power", "idle")
+    hsm.add_transition("idle", "work", "active")
+    hsm.add_transition("active", "done", "idle")
+    hsm.add_transition("on", "power", "off")
+    hsm.set_state("off")
+    assert hsm.current.name == "off"
+    hsm.send("power")
+    assert hsm.current.name == "idle"
+    hsm.send("work")
+    assert hsm.current.name == "active"
+    hsm.send("power")  # handled by parent "on"
+    assert hsm.current.name == "off"
+    assert hsm.history == ["off", "idle", "active", "off"]
+    print("  state_machine2: ALL TESTS PASSED")
 
 if __name__ == "__main__":
-    sm = StateMachine("idle")
-    sm.add_transition("idle", "start", "running")
-    sm.add_transition("running", "pause", "paused")
-    sm.add_transition("paused", "resume", "running")
-    sm.add_transition("running", "stop", "idle")
-    sm.send("start"); sm.send("pause"); sm.send("resume")
-    print(f"State: {sm.state}, History: {sm.history}")
-
-def test():
-    sm = StateMachine("locked")
-    log = []
-    sm.add_transition("locked", "coin", "unlocked", action=lambda c: log.append("paid"))
-    sm.add_transition("unlocked", "push", "locked", action=lambda c: log.append("entered"))
-    sm.add_transition("locked", "push", "locked")
-    assert sm.state == "locked"
-    sm.send("push")
-    assert sm.state == "locked"  # push on locked = no change (stays locked)
-    sm.send("coin")
-    assert sm.state == "unlocked"
-    assert "paid" in log
-    sm.send("push")
-    assert sm.state == "locked"
-    assert "entered" in log
-    assert sm.history == ["locked", "locked", "unlocked", "locked"]
-    # Guards
-    sm2 = StateMachine("off")
-    sm2.add_transition("off", "toggle", "on", guard=lambda c: c.get("power", False))
-    sm2.add_transition("off", "toggle", "off")  # fallback
-    sm2.send("toggle")  # no power, guard fails, fallback keeps "off"
-    assert sm2.state == "off"
-    sm2.send("toggle", power=True)
-    assert sm2.state == "on"
-    # Available events
-    assert sm.can("coin")
-    assert "coin" in sm.available_events()
-    print("  state_machine2: ALL TESTS PASSED")
+    if len(sys.argv) > 1 and sys.argv[1] == "test": test()
+    else: print("Hierarchical state machine")
