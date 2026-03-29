@@ -1,11 +1,17 @@
-# state-machine2
+# state_machine2
 
-Hierarchical state machine with guards and actions.
+Finite state machine with guards and actions
+
+Single-file, zero-dependency Python CLI tool.
 
 ## Usage
 
 ```bash
-python3 state_machine2.py test
+python state_machine2.py --help
 ```
 
-Zero dependencies. Python 3.8+.
+## Test
+
+```bash
+python -c "import state_machine2; state_machine2.test()"
+```

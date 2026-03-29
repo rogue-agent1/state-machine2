@@ -1,82 +1,87 @@
 #!/usr/bin/env python3
-"""state_machine2 - Hierarchical state machine with guards and actions."""
-import sys
+"""Finite state machine with guards and actions."""
 
 class Transition:
-    def __init__(self, target, guard=None, action=None):
-        self.target = target
-        self.guard = guard
-        self.action = action
-
-class State:
-    def __init__(self, name, on_enter=None, on_exit=None, parent=None):
-        self.name = name
-        self.on_enter = on_enter
-        self.on_exit = on_exit
-        self.parent = parent
-        self.transitions = {}
-    def add_transition(self, event, target, guard=None, action=None):
-        self.transitions[event] = Transition(target, guard, action)
+    def __init__(self, event, target, guard=None, action=None):
+        self.event = event; self.target = target
+        self.guard = guard; self.action = action
 
 class StateMachine:
-    def __init__(self, states, initial):
-        self.states = {s.name: s for s in states}
-        self.current = self.states[initial]
-        self.log = []
-        if self.current.on_enter:
-            self.current.on_enter()
-    def send(self, event, context=None):
-        state = self.current
-        while state:
-            if event in state.transitions:
-                t = state.transitions[event]
+    def __init__(self, initial):
+        self.state = initial
+        self._transitions = {}
+        self._on_enter = {}; self._on_exit = {}
+        self.history = [initial]
+
+    def add_transition(self, source, event, target, guard=None, action=None):
+        self._transitions.setdefault(source, []).append(
+            Transition(event, target, guard, action))
+        return self
+
+    def on_enter(self, state, callback):
+        self._on_enter[state] = callback; return self
+
+    def on_exit(self, state, callback):
+        self._on_exit[state] = callback; return self
+
+    def send(self, event, **context):
+        transitions = self._transitions.get(self.state, [])
+        for t in transitions:
+            if t.event == event:
                 if t.guard and not t.guard(context):
-                    return False
-                if self.current.on_exit:
-                    self.current.on_exit()
+                    continue
+                old = self.state
+                if old in self._on_exit:
+                    self._on_exit[old](context)
                 if t.action:
                     t.action(context)
-                old = self.current.name
-                self.current = self.states[t.target]
-                if self.current.on_enter:
-                    self.current.on_enter()
-                self.log.append({"from": old, "event": event, "to": self.current.name})
+                self.state = t.target
+                self.history.append(self.state)
+                if self.state in self._on_enter:
+                    self._on_enter[self.state](context)
                 return True
-            state = self.states.get(state.parent) if state.parent else None
         return False
-    @property
-    def state(self):
-        return self.current.name
 
-def test():
-    entered = []
-    idle = State("idle", on_enter=lambda: entered.append("idle"))
-    loading = State("loading", on_enter=lambda: entered.append("loading"))
-    success = State("success", on_enter=lambda: entered.append("success"))
-    error = State("error", on_enter=lambda: entered.append("error"))
-    idle.add_transition("fetch", "loading")
-    loading.add_transition("resolve", "success")
-    loading.add_transition("reject", "error")
-    error.add_transition("retry", "loading")
-    success.add_transition("reset", "idle")
-    sm = StateMachine([idle, loading, success, error], "idle")
-    assert sm.state == "idle"
-    sm.send("fetch")
-    assert sm.state == "loading"
-    sm.send("resolve")
-    assert sm.state == "success"
-    assert entered == ["idle", "loading", "success"]
-    # guard
-    loading2 = State("loading")
-    loading2.add_transition("resolve", "success", guard=lambda ctx: ctx and ctx.get("valid"))
-    sm2 = StateMachine([State("idle"), loading2, State("success")], "loading")
-    assert not sm2.send("resolve", {"valid": False})
-    assert sm2.send("resolve", {"valid": True})
-    assert sm2.state == "success"
-    print("OK: state_machine2")
+    def can(self, event):
+        return any(t.event == event for t in self._transitions.get(self.state, []))
+
+    def available_events(self):
+        return list(set(t.event for t in self._transitions.get(self.state, [])))
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "test":
-        test()
-    else:
-        print("Usage: state_machine2.py test")
+    sm = StateMachine("idle")
+    sm.add_transition("idle", "start", "running")
+    sm.add_transition("running", "pause", "paused")
+    sm.add_transition("paused", "resume", "running")
+    sm.add_transition("running", "stop", "idle")
+    sm.send("start"); sm.send("pause"); sm.send("resume")
+    print(f"State: {sm.state}, History: {sm.history}")
+
+def test():
+    sm = StateMachine("locked")
+    log = []
+    sm.add_transition("locked", "coin", "unlocked", action=lambda c: log.append("paid"))
+    sm.add_transition("unlocked", "push", "locked", action=lambda c: log.append("entered"))
+    sm.add_transition("locked", "push", "locked")
+    assert sm.state == "locked"
+    sm.send("push")
+    assert sm.state == "locked"  # push on locked = no change (stays locked)
+    sm.send("coin")
+    assert sm.state == "unlocked"
+    assert "paid" in log
+    sm.send("push")
+    assert sm.state == "locked"
+    assert "entered" in log
+    assert sm.history == ["locked", "locked", "unlocked", "locked"]
+    # Guards
+    sm2 = StateMachine("off")
+    sm2.add_transition("off", "toggle", "on", guard=lambda c: c.get("power", False))
+    sm2.add_transition("off", "toggle", "off")  # fallback
+    sm2.send("toggle")  # no power, guard fails, fallback keeps "off"
+    assert sm2.state == "off"
+    sm2.send("toggle", power=True)
+    assert sm2.state == "on"
+    # Available events
+    assert sm.can("coin")
+    assert "coin" in sm.available_events()
+    print("  state_machine2: ALL TESTS PASSED")
