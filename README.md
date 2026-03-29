@@ -1,10 +1,11 @@
-# State Machine2
+# state-machine2
 
-A zero-dependency Python CLI tool.
+Hierarchical state machine with guards and actions.
 
 ## Usage
 
 ```bash
-python state_machine2.py test
-python state_machine2.py demo
+python3 state_machine2.py test
 ```
+
+Zero dependencies. Python 3.8+.
